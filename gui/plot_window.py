@@ -19,7 +19,7 @@ class PlotWindow(tk.Toplevel):
         self.store = store
         self.vars = {q.key: tk.BooleanVar(value=q.key in ("roll", "pitch", "yaw")) for q in quantities.QUANTITIES}
         self.mode = tk.StringVar(value="overlay")
-        self.live = tk.BooleanVar(value=True)
+        self.frozen = None          # (t, x) congelados ao pausar
         self.window_s = tk.StringVar(value="30")
         self.status = tk.StringVar(value="")
         self._after = None
@@ -78,8 +78,8 @@ class PlotWindow(tk.Toplevel):
         e = ttk.Entry(row, textvariable=self.window_s, width=6, justify="right")
         e.pack(side="right")
         e.bind("<Return>", lambda ev: self.redraw())
-        ttk.Checkbutton(opt, text="Atualizar ao vivo", variable=self.live).pack(anchor="w", pady=(4, 0))
-        ttk.Button(opt, text="Atualizar agora", command=self.redraw).pack(fill="x", pady=(4, 0))
+        self.pause_btn = ttk.Button(opt, text="⏸ Pausar", command=self.toggle_pause)
+        self.pause_btn.pack(fill="x", pady=(8, 0))
         ttk.Button(opt, text="Salvar gráfico…", command=self.save_graph).pack(fill="x", pady=(8, 0))
         ttk.Button(opt, text="Salvar dados…", command=self.save_data).pack(fill="x", pady=(4, 0))
         ttk.Label(opt, textvariable=self.status, style="Muted.TLabel", wraplength=210,
@@ -96,19 +96,44 @@ class PlotWindow(tk.Toplevel):
             w = 0.0
         return w if w > 0 else 1e12
 
-    def _data(self, whole=False):
-        t, x = self.store.snapshot_history(1e12 if whole else self._window())
+    def _data(self):
+        """(t, colunas) da janela de tempo: ao vivo, ou do instante em que foi pausado."""
+        w = self._window()
+        if self.frozen is None:
+            t, x = self.store.snapshot_history(w)
+        else:
+            t, x = self.frozen
+            keep = t >= t[-1] - w if len(t) else slice(None)
+            t, x = t[keep], x[keep]
         return t, plotting.columns(x)
+
+    def toggle_pause(self):
+        """Pausado: o gráfico e o que for salvo ficam fixos no instante da pausa."""
+        if self.frozen is None:
+            self.frozen = self.store.snapshot_history(1e12)      # guarda tudo; a janela vale depois
+            self.pause_btn.configure(text="▶ Continuar")
+        else:
+            self.frozen = None
+            self.pause_btn.configure(text="⏸ Pausar")
+        self.redraw()
 
     def redraw(self):
         t, cols = self._data()
         keys = self._keys()
-        plotting.build_figure(t, cols, keys, mode=self.mode.get(), fig=self.fig, max_points=3000)
+        paused = self.frozen is not None
+        plotting.build_figure(t, cols, keys, mode=self.mode.get(), fig=self.fig, max_points=3000,
+                              title="PAUSADO" if paused else "")
         self.canvas.draw_idle()
-        self.status.set(f"{len(t)} amostras" if len(t) else "sem dados — conecte uma fonte")
+        if not len(t):
+            self.status.set("sem dados — conecte uma fonte")
+        elif paused:
+            self.status.set(f"PAUSADO: {len(t)} amostras ({t[-1] - t[0]:.1f} s). "
+                            "Salvar usa exatamente estes dados.")
+        else:
+            self.status.set(f"{len(t)} amostras ({t[-1] - t[0]:.1f} s)")
 
     def _tick(self):
-        if self.live.get():
+        if self.frozen is None:
             self.redraw()
         self._after = self.after(self.LIVE_MS, self._tick)
 
