@@ -35,6 +35,7 @@ class PoseState:
     euler_deg: np.ndarray  # roll, pitch, yaw (só para exibição)
     tilt_deg: float        # ângulo entre o eixo Z do sensor e a vertical
     accel_norm: float
+    gyro_euler_deg: Optional[np.ndarray] = None   # comparação: só giroscópio integrado
 
     def as_row(self):
         return [*self.euler_deg, self.tilt_deg, *self.q, self.accel_norm]
@@ -92,6 +93,7 @@ class Pipeline:
         self.imu_axes = imu_axes.load()            # troca de eixos / sentido (imu_axes.json)
         self._cons = np.zeros(3)                   # giro × acelerômetro: Σ d·p, Σ p·p, Σ d·d
         self._cons_prev = None
+        self._q_gyro = None          # comparação: orientação só pela integração do giroscópio
         self.imu_cal, self.imu_cal_message = imu_calib.load()   # mín/máx de acel e mag
         self._cap_sensor = None                    # captura em andamento: "accel" ou "mag"
         self._cap_buf = []
@@ -134,6 +136,7 @@ class Pipeline:
         with self.lock:
             self.filter_name = name
             self.filter = make_filter(name, **params)
+            self._q_gyro = None
             self._prev_t_us = None
             self._fusion.reset()
 
@@ -171,6 +174,7 @@ class Pipeline:
             self._cons[:] = 0.0
             self._cons_prev = None
             self.filter.reset()
+            self._q_gyro = None
             self._prev_t_us = None
             self._fusion.reset()
         if save:
@@ -240,13 +244,20 @@ class Pipeline:
             self.imu_cal[sensor] = cal
             self.imu_cal_message = ""
             self.filter.reset()
+            self._q_gyro = None
             self._prev_t_us = None
         if save:
             imu_calib.save(self.imu_cal)
 
     # ---------------------------------------------------------- controle
+    def sync_gyro_compare(self):
+        """A integração pura do giroscópio volta a partir da orientação atual do filtro."""
+        with self.lock:
+            self._q_gyro = None
+
     def reset(self):
         with self.lock:
+            self._q_gyro = None
             self.filter.reset()
             self._prev_t_us = None
             self._t0_us = None
@@ -420,6 +431,12 @@ class Pipeline:
             q = self.filter.update(FilterInput(accel=accel, gyro=w, mag=mag, dt=dt))
 
             q = np.asarray(q, dtype=float)
+            # Comparação: integração pura do giroscópio, com as mesmas leituras e o mesmo bias,
+            # partindo da orientação do filtro no instante da sincronização.
+            if self._q_gyro is None:
+                self._q_gyro = q.copy()
+            elif dt > 0:
+                self._q_gyro = Q.normalize(self._q_gyro + 0.5 * Q.multiply(self._q_gyro, [0.0, *w]) * dt)
             tilt = np.degrees(np.arccos(np.clip(Q.to_matrix(q)[2, 2], -1.0, 1.0)))
             return PoseState(
                 t_s=(s.t_us - self._t0_us) * 1e-6,
@@ -427,4 +444,5 @@ class Pipeline:
                 euler_deg=Q.to_euler_deg(q),
                 tilt_deg=float(tilt),
                 accel_norm=float(np.linalg.norm(s.accel)),
+                gyro_euler_deg=Q.to_euler_deg(self._q_gyro),
             )

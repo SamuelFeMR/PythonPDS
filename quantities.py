@@ -27,6 +27,9 @@ QUANTITIES = (
     Quantity("pitch", "pitch", "°", "Orientação"),
     Quantity("yaw", "yaw", "°", "Orientação"),
     Quantity("tilt", "inclinação (tilt)", "°", "Orientação"),
+    Quantity("roll_giro", "roll (só giroscópio)", "°", "Só giroscópio (comparação)"),
+    Quantity("pitch_giro", "pitch (só giroscópio)", "°", "Só giroscópio (comparação)"),
+    Quantity("yaw_giro", "yaw (só giroscópio)", "°", "Só giroscópio (comparação)"),
     Quantity("polar", "ângulo do polo", "°", "Posição na esfera"),
     Quantity("lon", "longitude (fundida)", "°", "Posição na esfera"),
     Quantity("lon_cor", "longitude (só cor)", "°", "Posição na esfera"),
@@ -74,6 +77,9 @@ def row(s, pose, geom, pos) -> np.ndarray:
     if pose is not None:
         v.update(roll=pose.euler_deg[0], pitch=pose.euler_deg[1], yaw=pose.euler_deg[2],
                  tilt=pose.tilt_deg, anorm=pose.accel_norm)
+        if pose.gyro_euler_deg is not None:
+            v.update(roll_giro=pose.gyro_euler_deg[0], pitch_giro=pose.gyro_euler_deg[1],
+                     yaw_giro=pose.gyro_euler_deg[2])
     if geom is not None and s.tof_ok:
         v.update(h1=geom.h1, h2=geom.h2)
         if geom.valid:

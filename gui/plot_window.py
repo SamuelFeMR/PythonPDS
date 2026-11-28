@@ -3,6 +3,8 @@
 import tkinter as tk
 from tkinter import filedialog, ttk
 
+import numpy as np
+
 import plotting
 import quantities
 
@@ -12,8 +14,9 @@ from . import theme
 class PlotWindow(tk.Toplevel):
     LIVE_MS = 500
 
-    def __init__(self, master, store):
+    def __init__(self, master, store, pipeline=None):
         super().__init__(master, bg=theme.PANEL)
+        self.pipeline = pipeline
         self.title("Gráficos")
         self.geometry("1100x640")
         self.store = store
@@ -80,6 +83,9 @@ class PlotWindow(tk.Toplevel):
         e.bind("<Return>", lambda ev: self.redraw())
         self.pause_btn = ttk.Button(opt, text="⏸ Pausar", command=self.toggle_pause)
         self.pause_btn.pack(fill="x", pady=(8, 0))
+        if self.pipeline is not None:
+            ttk.Button(opt, text="↺ Sincronizar \"só giroscópio\"", command=self.pipeline.sync_gyro_compare
+                       ).pack(fill="x", pady=(4, 0))
         ttk.Button(opt, text="Salvar gráfico…", command=self.save_graph).pack(fill="x", pady=(8, 0))
         ttk.Button(opt, text="Salvar dados…", command=self.save_data).pack(fill="x", pady=(4, 0))
         ttk.Label(opt, textvariable=self.status, style="Muted.TLabel", wraplength=210,
@@ -128,9 +134,24 @@ class PlotWindow(tk.Toplevel):
             self.status.set("sem dados — conecte uma fonte")
         elif paused:
             self.status.set(f"PAUSADO: {len(t)} amostras ({t[-1] - t[0]:.1f} s). "
-                            "Salvar usa exatamente estes dados.")
+                            "Salvar usa exatamente estes dados.\n" + self._deltas(cols, keys))
         else:
             self.status.set(f"{len(t)} amostras ({t[-1] - t[0]:.1f} s)")
+
+    @staticmethod
+    def _deltas(cols, keys):
+        """Fim - início de cada grandeza na janela (ângulos em -180..180)."""
+        out = []
+        for k in keys:
+            y = np.asarray(cols[k], float)
+            y = y[np.isfinite(y)]
+            if len(y) < 2:
+                continue
+            d = y[-1] - y[0]
+            if quantities.BY_KEY[k].unit == "°":
+                d = (d + 180.0) % 360.0 - 180.0
+            out.append(f"{quantities.BY_KEY[k].label}: {d:+.2f} {quantities.BY_KEY[k].unit}")
+        return "Fim − início: " + "; ".join(out) if out else ""
 
     def _tick(self):
         if self.frozen is None:

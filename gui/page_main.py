@@ -243,7 +243,7 @@ class MainPage(ttk.Frame):
         if self._plots is not None and self._plots.winfo_exists():
             self._plots.lift()
             return
-        self._plots = PlotWindow(self.app, self.app.store)
+        self._plots = PlotWindow(self.app, self.app.store, self.pipeline)
 
     def _toggle_rec(self):
         if self.engine.recording:
