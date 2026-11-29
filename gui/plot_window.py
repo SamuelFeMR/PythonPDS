@@ -73,6 +73,8 @@ class PlotWindow(tk.Toplevel):
         opt.pack(fill="x", pady=(8, 0))
         ttk.Radiobutton(opt, text="Sobrepor num eixo", value="overlay", variable=self.mode,
                         command=self.redraw).pack(anchor="w")
+        ttk.Radiobutton(opt, text="Trajetória na esfera", value="trajectory", variable=self.mode,
+                        command=self.redraw).pack(anchor="w")
         ttk.Radiobutton(opt, text="Um eixo por grandeza", value="stacked", variable=self.mode,
                         command=self.redraw).pack(anchor="w")
         row = ttk.Frame(opt, style="Panel.TFrame")
@@ -123,12 +125,22 @@ class PlotWindow(tk.Toplevel):
             self.pause_btn.configure(text="⏸ Pausar")
         self.redraw()
 
+    def _figure(self, t, cols, fig=None, screen=False, title=""):
+        """Figura do modo escolhido (na tela: menos pontos; ao salvar: todos)."""
+        if self.mode.get() == "trajectory":
+            R = self.pipeline.geometry_cfg.R if self.pipeline is not None else float("nan")
+            return plotting.build_trajectory(t, cols, R, fig=fig, title=title, max_points=600 if screen else 0)
+        return plotting.build_figure(t, cols, self._keys(), mode=self.mode.get(), fig=fig,
+                                     max_points=3000 if screen else 0, title=title)
+
+    def _keys_to_save(self):
+        return list(plotting.TRAJ_KEYS) if self.mode.get() == "trajectory" else self._keys()
+
     def redraw(self):
         t, cols = self._data()
-        keys = self._keys()
+        keys = self._keys_to_save()
         paused = self.frozen is not None
-        plotting.build_figure(t, cols, keys, mode=self.mode.get(), fig=self.fig, max_points=3000,
-                              title="PAUSADO" if paused else "")
+        self._figure(t, cols, fig=self.fig, screen=True, title="PAUSADO" if paused else "")
         self.canvas.draw_idle()
         if not len(t):
             self.status.set("sem dados — conecte uma fonte")
@@ -165,7 +177,7 @@ class PlotWindow(tk.Toplevel):
 
     # ------------------------------------------------------------ salvar
     def save_graph(self):
-        keys = self._keys()
+        keys = self._keys_to_save()
         if not keys:
             self.status.set("escolha ao menos uma grandeza")
             return
@@ -176,13 +188,13 @@ class PlotWindow(tk.Toplevel):
             return
         try:
             t, cols = self._data()
-            fig = plotting.build_figure(t, cols, keys, mode=self.mode.get())   # resolução total
+            fig = self._figure(t, cols)                                          # resolução total
             self.status.set("salvo: " + plotting.save_figure(fig, path))
         except Exception as e:  # noqa: BLE001
             self.status.set(f"erro ao salvar: {e}")
 
     def save_data(self):
-        keys = self._keys()
+        keys = self._keys_to_save()
         if not keys:
             self.status.set("escolha ao menos uma grandeza")
             return

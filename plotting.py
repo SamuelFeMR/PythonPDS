@@ -26,7 +26,8 @@ import quantities
 # cores padrão do MATLAB (get(groot,'defaultAxesColorOrder'))
 MATLAB_COLORS = ("#0072BD", "#D95319", "#EDB120", "#7E2F8E", "#77AC30", "#4DBEEE", "#A2142F")
 GRAPH_FORMATS = (".png", ".jpg", ".pdf", ".svg", ".eps")
-MODES = ("overlay", "stacked")      # sobrepor numa só / um eixo por grandeza (subplot)
+MODES = ("overlay", "stacked", "trajectory")   # sobrepor / um eixo por grandeza / caminho na esfera
+TRAJ_KEYS = ("px", "py", "pz", "polar", "lon")  # grandezas usadas (e salvas) na trajetória
 
 
 def columns(x) -> dict:
@@ -134,6 +135,100 @@ def build_figure(t, cols: dict, keys, mode: str = "overlay", title: str = "",
                         fancybox=False, framealpha=0.9, ncol=1 if len(keys) <= 4 else 2)
         leg.get_frame().set_linewidth(0.6)
         fig.tight_layout()
+    return fig
+
+
+def build_trajectory(t, cols: dict, radius: float = float("nan"), title: str = "",
+                     fig: Figure = None, max_points: int = 0) -> Figure:
+    """
+    Caminho do sensor na esfera: à esquerda em 3D (sobre a malha da hemisfera), à direita visto
+    de cima (polo no centro, distância ao centro = ângulo do polo, ângulo = longitude).
+    Cor da linha = tempo. Início marcado com um círculo, fim com um quadrado.
+    """
+    from mpl_toolkits.mplot3d import Axes3D  # noqa: F401  (registra a projeção 3d)
+    from matplotlib import colormaps
+
+    fig = fig if fig is not None else Figure(figsize=(11, 5.2), dpi=100)
+    fig.clear()
+    fig.set_facecolor("white")
+    t = relative_time(t)
+    x, y, z, th, lon = (np.asarray(cols[k], float) for k in TRAJ_KEYS)
+    ok = np.isfinite(x) & np.isfinite(th) & np.isfinite(lon)
+    if not np.isfinite(radius) or radius <= 0:
+        r = np.sqrt(x[ok] ** 2 + y[ok] ** 2 + z[ok] ** 2)
+        radius = float(np.median(r)) if len(r) else 1.0
+    t_ok = t[ok] if len(t) else t
+    cmap = colormaps["viridis"]
+    span = (t_ok[-1] - t_ok[0]) if len(t_ok) > 1 else 1.0
+    colors = cmap((t_ok - t_ok[0]) / span) if len(t_ok) else []
+
+    # ---- 3D
+    ax = fig.add_subplot(1, 2, 1, projection="3d")
+    ax.set_facecolor("white")
+    u = np.radians(np.arange(0, 361, 5))
+    for lat in range(0, 90, 15):                      # paralelos (a cada 15° do polo)
+        a = np.radians(lat)
+        ax.plot(radius * np.sin(a) * np.cos(u), radius * np.sin(a) * np.sin(u),
+                np.full_like(u, radius * np.cos(a)), color="#c8c8c8", lw=0.5)
+    v = np.radians(np.arange(0, 91, 3))
+    for m in range(0, 360, 30):                       # meridianos (a cada 30°)
+        b = np.radians(m)
+        ax.plot(radius * np.sin(v) * np.cos(b), radius * np.sin(v) * np.sin(b), radius * np.cos(v),
+                color="#c8c8c8", lw=0.5)
+    if ok.sum() > 1:
+        xs, ys, zs = x[ok], y[ok], z[ok]
+        step = int(math.ceil(len(xs) / max_points)) if max_points and len(xs) > max_points else 1
+        idx = np.arange(0, len(xs), step)
+        for i0, i1 in zip(idx[:-1], idx[1:]):
+            ax.plot(xs[[i0, i1]], ys[[i0, i1]], zs[[i0, i1]], color=colors[i0], lw=1.6)
+        ax.scatter(*[[v[0]] for v in (xs, ys, zs)], color=colors[0], s=40, marker="o", edgecolor="k")
+        ax.scatter(*[[v[-1]] for v in (xs, ys, zs)], color=colors[-1], s=40, marker="s", edgecolor="k")
+    lim = radius * 1.05
+    z_min = min(0.0, float(np.nanmin(z[ok]))) if ok.any() else 0.0     # abaixo do equador também aparece
+    ax.set_xlim(-lim, lim)
+    ax.set_ylim(-lim, lim)
+    ax.set_zlim(z_min, lim)
+    for axis in (ax.xaxis, ax.yaxis, ax.zaxis):
+        axis.pane.fill = False
+        axis.pane.set_edgecolor("#d0d0d0")
+    ax.set_box_aspect((2, 2, (lim - z_min) / lim))
+    ax.set_xlabel("x (mm)", fontsize=9)
+    ax.set_ylabel("y (mm)", fontsize=9)
+    ax.set_zlabel("z (mm)", fontsize=9)
+    ax.tick_params(labelsize=8)
+    ax.view_init(elev=30, azim=-60)
+
+    # ---- vista de cima (mapa polar)
+    ap = fig.add_subplot(1, 2, 2, projection="polar")
+    if ok.sum() > 1:
+        lo, tt = np.radians(lon[ok]), th[ok]
+        jump = np.where(np.abs(np.diff(lon[ok])) > 180.0)[0] + 1     # 359° -> 1°: não cruza o mapa
+        segs = np.split(np.arange(len(lo)), jump)
+        for seg in segs:
+            for i0, i1 in zip(seg[:-1], seg[1:]):
+                ap.plot(lo[[i0, i1]], tt[[i0, i1]], color=colors[i0], lw=1.6)
+        ap.scatter([lo[0]], [tt[0]], color=colors[0], s=40, marker="o", edgecolor="k", zorder=3, label="início")
+        ap.scatter([lo[-1]], [tt[-1]], color=colors[-1], s=40, marker="s", edgecolor="k", zorder=3, label="fim")
+        ap.legend(loc="upper left", bbox_to_anchor=(1.05, 1.05), fontsize=8.5, frameon=True,
+                  edgecolor="#262626", fancybox=False)
+    ap.set_rlim(0, max(90.0, float(np.nanmax(th[ok])) if ok.any() else 90.0))
+    ap.set_rticks([15, 30, 45, 60, 75, 90])
+    ap.set_rlabel_position(22.5)
+    ap.tick_params(labelsize=8)
+    ap.grid(True, color="#d0d0d0", lw=0.6)
+    ap.set_title("vista de cima (raio = ângulo do polo; ângulo = longitude)", fontsize=9.5, pad=14)
+
+    # barra de cores = tempo
+    from matplotlib.cm import ScalarMappable
+    from matplotlib.colors import Normalize
+    sm = ScalarMappable(norm=Normalize(0, span if len(t_ok) else 1.0), cmap=cmap)
+    cb = fig.colorbar(sm, ax=[ax, ap], shrink=0.7, pad=0.08, location="bottom", aspect=40)
+    cb.set_label("tempo (s)", fontsize=9)
+    cb.ax.tick_params(labelsize=8)
+    if title:
+        fig.suptitle(title, fontsize=11)
+    if not ok.any():
+        fig.text(0.5, 0.5, "sem posição na esfera nesta janela", ha="center", color="#7f7f7f")
     return fig
 
 
