@@ -7,9 +7,9 @@ import tkinter as tk
 from tkinter import ttk
 
 from . import theme
+import geometry
 from filters import MODES
 
-from .dialog_axes import AxesDialog
 from .dialog_geometry import GeometryDialog
 from .dialog_imu_cal import ImuCalDialog
 from .dialog_params import ParamsDialog
@@ -43,7 +43,6 @@ class MainPage(ttk.Frame):
         self._cal_msg = ""
         self._dialog = None
         self._plots = None
-        self._axes_dlg = None
         self._params_dlg = None
         self._cal_dlg = None
 
@@ -172,11 +171,8 @@ class MainPage(ttk.Frame):
                    ).grid(row=row, column=0, sticky="we", padx=(0, 3))
         ttk.Button(side, text="Geometria…", command=self._open_geometry
                    ).grid(row=row, column=1, sticky="we", padx=(3, 0))
-        row = nxt()
-        ttk.Button(side, text="Eixos / sentido…", command=self._open_axes
-                   ).grid(row=row, column=0, sticky="we", padx=(0, 3), pady=(4, 0))
         ttk.Button(side, text="Parâmetros…", command=self._open_params
-                   ).grid(row=row, column=1, sticky="we", padx=(3, 0), pady=(4, 0))
+                   ).grid(row=nxt(), column=0, columnspan=2, sticky="we", pady=(4, 0))
         ttk.Button(side, text="Gráficos…", command=self._open_plots
                    ).grid(row=nxt(), column=0, columnspan=2, sticky="we", pady=(4, 0))
         self.rec_btn = ttk.Button(side, text="● Gravar CSV", command=self._toggle_rec)
@@ -221,12 +217,6 @@ class MainPage(ttk.Frame):
             self.pipeline.set_filter(name)
             self._update_info()
 
-    def _open_axes(self):
-        if self._axes_dlg is not None and self._axes_dlg.winfo_exists():
-            self._axes_dlg.lift()
-            return
-        self._axes_dlg = AxesDialog(self.app, self.pipeline)
-
     def _open_params(self):
         if self._params_dlg is not None and self._params_dlg.winfo_exists():
             self._params_dlg.lift()
@@ -260,18 +250,13 @@ class MainPage(ttk.Frame):
             lines.append("⚠ " + p.imu_cal_message)
         lines.append("Calibração: acel " + ("sim" if p.imu_cal["accel"] is not None else "não")
                      + " · mag " + ("sim" if p.imu_cal["mag"] is not None else "não"))
-        if p.imu_axes.message:
-            lines.append("⚠ " + p.imu_axes.message)
-        if not p.imu_axes.is_default:
-            lines.append("Eixos: " + " ".join(p.imu_axes.map) + (" · giro invertido" if p.imu_axes.invert_rotation else "")
-                         + " · imu_axes.json")
         self.info.configure(text="\n".join(lines))
 
     # --------------------------------------------------------------- H / α
     def _tof_info(self):
         g = self.store.latest_geom
         c = self.pipeline.geometry_cfg
-        geo = dict(L=c.L, R=c.R, bar_axis=c.bar_axis, toward_axis=c.toward_axis)
+        geo = dict(L=c.L, R=c.R, bar_axis=geometry.BAR_AXIS, toward_axis=geometry.TOWARD_AXIS)
         if g is None:
             return ToFInfo(None, "aguardando leitura dos ToF…", **geo)
         return ToFInfo(g.result if g.valid else None, "" if g.valid else g.reason, **geo)
