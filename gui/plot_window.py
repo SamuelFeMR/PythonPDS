@@ -129,7 +129,7 @@ class PlotWindow(tk.Toplevel):
         """Figura do modo escolhido (na tela: menos pontos; ao salvar: todos)."""
         if self.mode.get() == "trajectory":
             R = self.pipeline.geometry_cfg.R if self.pipeline is not None else float("nan")
-            return plotting.build_trajectory(t, cols, R, fig=fig, title=title, max_points=600 if screen else 0)
+            return plotting.build_trajectory(t, cols, R, fig=fig, title=title, max_points=1500 if screen else 4000)
         return plotting.build_figure(t, cols, self._keys(), mode=self.mode.get(), fig=fig,
                                      max_points=3000 if screen else 0, title=title)
 
@@ -140,6 +140,15 @@ class PlotWindow(tk.Toplevel):
         t, cols = self._data()
         keys = self._keys_to_save()
         paused = self.frozen is not None
+        if self.mode.get() == "trajectory" and not paused:
+            # trajetória pesa para redesenhar ao vivo: grava agora e desenha uma vez ao pausar
+            self.fig.clear()
+            self.fig.text(0.5, 0.5, "Trajetória: faça o percurso e clique em ⏸ Pausar para desenhar.",
+                          ha="center", va="center", color="#555555", fontsize=11)
+            self.canvas.draw_idle()
+            self.status.set(f"gravando: {len(t)} amostras ({t[-1] - t[0]:.1f} s)" if len(t)
+                            else "sem dados — conecte uma fonte")
+            return
         self._figure(t, cols, fig=self.fig, screen=True, title="PAUSADO" if paused else "")
         self.canvas.draw_idle()
         if not len(t):
@@ -167,7 +176,12 @@ class PlotWindow(tk.Toplevel):
 
     def _tick(self):
         if self.frozen is None:
-            self.redraw()
+            if self.mode.get() == "trajectory":
+                t, _ = self._data()                     # só atualiza a contagem, sem desenhar
+                self.status.set(f"gravando: {len(t)} amostras ({t[-1] - t[0]:.1f} s) — "
+                                "clique em ⏸ Pausar para desenhar" if len(t) else "sem dados — conecte uma fonte")
+            else:
+                self.redraw()
         self._after = self.after(self.LIVE_MS, self._tick)
 
     def _close(self):

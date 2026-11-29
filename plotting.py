@@ -139,13 +139,14 @@ def build_figure(t, cols: dict, keys, mode: str = "overlay", title: str = "",
 
 
 def build_trajectory(t, cols: dict, radius: float = float("nan"), title: str = "",
-                     fig: Figure = None, max_points: int = 0) -> Figure:
+                     fig: Figure = None, max_points: int = 4000) -> Figure:
     """
     Caminho do sensor na esfera: à esquerda em 3D (sobre a malha da hemisfera), à direita visto
     de cima (polo no centro, distância ao centro = ângulo do polo, ângulo = longitude).
     Cor da linha = tempo. Início marcado com um círculo, fim com um quadrado.
     """
-    from mpl_toolkits.mplot3d import Axes3D  # noqa: F401  (registra a projeção 3d)
+    from matplotlib.collections import LineCollection
+    from mpl_toolkits.mplot3d.art3d import Line3DCollection
     from matplotlib import colormaps
 
     fig = fig if fig is not None else Figure(figsize=(11, 5.2), dpi=100)
@@ -175,12 +176,16 @@ def build_trajectory(t, cols: dict, radius: float = float("nan"), title: str = "
         b = np.radians(m)
         ax.plot(radius * np.sin(v) * np.cos(b), radius * np.sin(v) * np.sin(b), radius * np.cos(v),
                 color="#c8c8c8", lw=0.5)
+    # a linha usa no máximo max_points pontos (mais que isso não muda o desenho e pesa muito)
+    n_ok = int(ok.sum())
+    step = int(math.ceil(n_ok / max_points)) if max_points and n_ok > max_points else 1
+    idx = np.unique(np.r_[np.arange(0, n_ok, step), n_ok - 1]) if n_ok else np.array([], int)
     if ok.sum() > 1:
         xs, ys, zs = x[ok], y[ok], z[ok]
-        step = int(math.ceil(len(xs) / max_points)) if max_points and len(xs) > max_points else 1
-        idx = np.arange(0, len(xs), step)
-        for i0, i1 in zip(idx[:-1], idx[1:]):
-            ax.plot(xs[[i0, i1]], ys[[i0, i1]], zs[[i0, i1]], color=colors[i0], lw=1.6)
+        pts = np.column_stack([xs[idx], ys[idx], zs[idx]])
+        # uma coleção só (rápido), cada segmento com a cor do seu instante
+        ax.add_collection3d(Line3DCollection(np.stack([pts[:-1], pts[1:]], axis=1),
+                                             colors=colors[idx[:-1]], linewidths=1.6))
         ax.scatter(*[[v[0]] for v in (xs, ys, zs)], color=colors[0], s=40, marker="o", edgecolor="k")
         ax.scatter(*[[v[-1]] for v in (xs, ys, zs)], color=colors[-1], s=40, marker="s", edgecolor="k")
     lim = radius * 1.05
@@ -201,14 +206,14 @@ def build_trajectory(t, cols: dict, radius: float = float("nan"), title: str = "
     # ---- vista de cima (mapa polar)
     ap = fig.add_subplot(1, 2, 2, projection="polar")
     if ok.sum() > 1:
-        lo, tt = np.radians(lon[ok]), th[ok]
-        jump = np.where(np.abs(np.diff(lon[ok])) > 180.0)[0] + 1     # 359° -> 1°: não cruza o mapa
-        segs = np.split(np.arange(len(lo)), jump)
-        for seg in segs:
-            for i0, i1 in zip(seg[:-1], seg[1:]):
-                ap.plot(lo[[i0, i1]], tt[[i0, i1]], color=colors[i0], lw=1.6)
-        ap.scatter([lo[0]], [tt[0]], color=colors[0], s=40, marker="o", edgecolor="k", zorder=3, label="início")
-        ap.scatter([lo[-1]], [tt[-1]], color=colors[-1], s=40, marker="s", edgecolor="k", zorder=3, label="fim")
+        lo, tt, cl = np.radians(lon[ok])[idx], th[ok][idx], colors[idx]
+        jump = np.where(np.abs(np.diff(lon[ok][idx])) > 180.0)[0] + 1     # 359° -> 1°: não cruza o mapa
+        keep = np.ones(len(lo) - 1, bool)
+        keep[jump - 1] = False                                        # sem segmento na volta
+        seg = np.stack([np.column_stack([lo[:-1], tt[:-1]]), np.column_stack([lo[1:], tt[1:]])], axis=1)
+        ap.add_collection(LineCollection(seg[keep], colors=cl[:-1][keep], linewidths=1.6), autolim=False)
+        ap.scatter([lo[0]], [tt[0]], color=cl[0], s=40, marker="o", edgecolor="k", zorder=3, label="início")
+        ap.scatter([lo[-1]], [tt[-1]], color=cl[-1], s=40, marker="s", edgecolor="k", zorder=3, label="fim")
         ap.legend(loc="upper left", bbox_to_anchor=(1.05, 1.05), fontsize=8.5, frameon=True,
                   edgecolor="#262626", fancybox=False)
     ap.set_rlim(0, max(90.0, float(np.nanmax(th[ok])) if ok.any() else 90.0))
