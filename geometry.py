@@ -1,41 +1,27 @@
 r"""
 geometry.py
 
-Geometria dos dois sensores de distância (ToF) nas pontas de uma barra.
+Geometria dos dois sensores de distância (ToF) nas pontas da estrutura (texto do TCC).
 
-                a ─────────────── b          a = sensor 1 (ESQUERDA)  -> mede h1
-                 \ 60°        60° /          b = sensor 2 (DIREITA)   -> mede h2
-              h1  \            /  h2         L = distância a–b (comprimento da barra)
-                   c ·      · d              c, d = pontos onde os raios tocam o
-                      \    /                       cilindro (raio R)
+                A ───────L─────── B          A = sensor 1 (ESQUERDA)  -> mede h1 = AC
+                 \ 60°        60° /          B = sensor 2 (DIREITA)   -> mede h2 = BD
+              h1  \            /  h2         ℓ = distância A–B; L = ponto médio de AB
+                   C ·──M───· D              CD = reta tangente (aproximação da superfície)
+                      \    /                 M = onde o eixo do RGB (LE) cruza CD
                        \  /
-                        P                    P = onde os raios se cruzariam
-                                             (triângulo a–b–P equilátero, lado L)
+                        E                    E = cruzamento dos eixos dos sensores
+                                             (triângulo ABE equilátero, lado ℓ)
 
-Eixos: x ao longo da barra (de a para b) e z perpendicular a ela, apontando para
-o cilindro. Os raios saem a 60° da barra.
+Eixos: x ao longo da estrutura (de A para B) e z perpendicular a ela, para a superfície.
 
-Saídas (todas no mesmo sistema de unidades das leituras, normalmente mm):
+    p = ℓ − h1,   q = ℓ − h2                          (CE e DE)
+    CD = √(p² + q² − p·q)                             (lei dos cossenos, 60° em E)
+    β = arccos( (2p − q) / (2·CD) )                   (ângulo em C do triângulo CDE)
+    α = 60° − β                                       (inclinação da estrutura com CD)
+    EM = √3·p·q / (p + q)
+    H = LM = (√3/2)·ℓ − EM                            (distância do RGB até CD)
 
-  alpha_deg  Ângulo entre a barra e a tangente ao cilindro no ponto h (h = ponto
-             médio do arco c–d). É o mesmo ângulo da corda c–d com a barra.
-             > 0 quando o sensor da DIREITA (h2) mede MAIS que o da esquerda.
-
-                       alpha = arctan( √3 (h2 − h1) / (2L − h1 − h2) )
-
-  H          Distância da barra até o ponto h, medida perpendicularmente à barra.
-
-                       Y = |cd|            (corda)
-                       F = R − √(R² − (Y/2)²)   (flecha do arco)
-                       H = (√3/4)(h1 + h2) − F·cos(alpha)
-
-Relação com as contas do TCC (PDF "TCC.pdf"):
-  * A altura do triângulo equilátero é L·√3/2 (e não L). Com isso,
-        H = L·√3/2 − f'·sen(β + ∂)/sen 30°
-    vale para β = β1 e para β = β2 no caso simétrico, e fora dele a MÉDIA dos
-    dois valores é igual à forma fechada acima (test_geometry.py confere isso).
-  * A lei dos senos do triângulo c–d–P usa seno, não cosseno:
-        (L − h2)/sen β1 = (L − h1)/sen β2 = Y/sen 60°.
+α > 0 quando o sensor da DIREITA (h2) mede MAIS que o da esquerda.
 """
 
 import json
@@ -49,11 +35,6 @@ CONFIG_NAME = "geometry_config.json"
 S3 = math.sqrt(3.0)
 COS60 = 0.5
 SIN60 = S3 / 2.0
-
-# Quando a corda c–d se aproxima do diâmetro (Y -> 2R), a flecha F varia muito com
-# pequenas mudanças de Y e o centro pode estar de qualquer lado da corda: H perde
-# precisão (alpha não depende de R e continua exato).
-WARN_CHORD_RATIO = 0.95
 
 
 # ---------------------------------------------------------------- configuração
@@ -121,92 +102,58 @@ def save_config(cfg: GeometryConfig) -> str:
 class GeometryResult:
     valid: bool = False
     reason: str = ""            # por que não é válido
-    warning: str = ""           # válido, mas pouco confiável
     h1: float = math.nan
     h2: float = math.nan
     alpha_deg: float = math.nan
     H: float = math.nan
-    Y: float = math.nan            # corda c–d
-    F: float = math.nan            # flecha do arco c–d
-    # pontos no referencial (x ao longo da barra, z em direção ao cilindro)
-    c: tuple = field(default=None)        # onde o raio 1 toca o cilindro
-    d: tuple = field(default=None)        # onde o raio 2 toca o cilindro
-    h: tuple = field(default=None)        # ponto médio do arco c–d
-    center: tuple = field(default=None)   # centro do cilindro
+    Y: float = math.nan            # CD
+    # pontos no referencial (x ao longo da estrutura, z em direção à superfície)
+    c: tuple = field(default=None)        # C: onde o eixo do sensor 1 toca a superfície
+    d: tuple = field(default=None)        # D: onde o eixo do sensor 2 toca a superfície
+    h: tuple = field(default=None)        # M: ponto de CD sob o sensor RGB (x = ℓ/2)
 
 
-def compute(h1: float, h2: float, L: float, R: float) -> GeometryResult:
-    """h1 = sensor da esquerda, h2 = sensor da direita (mesma unidade de L e R)."""
+def compute(h1: float, h2: float, L: float) -> GeometryResult:
+    """h1 = sensor da esquerda, h2 = sensor da direita, L = ℓ (mesma unidade)."""
     res = GeometryResult(h1=float(h1), h2=float(h2))
 
     if not (math.isfinite(h1) and math.isfinite(h2)) or h1 <= 0 or h2 <= 0:
         res.reason = "leitura inválida (h <= 0)"
         return res
-    if L <= 0 or R <= 0:
-        res.reason = "L e R precisam ser positivos"
+    if L <= 0:
+        res.reason = "ℓ precisa ser positivo"
         return res
 
-    dx = L - (h1 + h2) / 2.0                 # x_d − x_c
-    if dx <= 0:
-        res.reason = "h1 + h2 >= 2L: os raios se cruzam antes de tocar o cilindro"
+    p, q = L - h1, L - h2                    # CE e DE
+    if p <= 0 or q <= 0:
+        res.reason = "h >= ℓ: os eixos dos sensores se cruzam antes de tocar a superfície"
         return res
-    dz = SIN60 * (h2 - h1)                   # z_d − z_c
-    Y = math.hypot(dx, dz)
-    if Y >= 2 * R:
-        res.reason = "corda maior que o diâmetro: R pequeno demais ou leituras inconsistentes"
-        return res
-
-    alpha = math.atan2(dz, dx)
-    F = R - math.sqrt(R * R - (Y / 2.0) ** 2)
-
-    c = (COS60 * h1, SIN60 * h1)
-    d = (L - COS60 * h2, SIN60 * h2)
-    mid = ((c[0] + d[0]) / 2.0, (c[1] + d[1]) / 2.0)
-    n = (-math.sin(alpha), math.cos(alpha))  # normal à corda, para longe da barra
-    hpt = (mid[0] - n[0] * F, mid[1] - n[1] * F)
-    k = math.sqrt(R * R - (Y / 2.0) ** 2)
-    center = (mid[0] + n[0] * k, mid[1] + n[1] * k)
-
-    if Y > WARN_CHORD_RATIO * 2 * R:
-        res.warning = "corda ≈ diâmetro: H pouco confiável (confira R)"
+    CD = math.sqrt(p * p + q * q - p * q)
+    beta = math.acos(max(-1.0, min(1.0, (2 * p - q) / (2 * CD))))
+    EM = S3 * p * q / (p + q)
 
     res.valid = True
-    res.alpha_deg = math.degrees(alpha)
-    res.H = hpt[1]                           # = (√3/4)(h1+h2) − F·cos(alpha)
-    res.Y, res.F = Y, F
-    res.c, res.d, res.h, res.center = c, d, hpt, center
+    res.alpha_deg = 60.0 - math.degrees(beta)
+    res.H = SIN60 * L - EM
+    res.Y = CD
+    res.c = (COS60 * h1, SIN60 * h1)
+    res.d = (L - COS60 * h2, SIN60 * h2)
+    res.h = (L / 2.0, res.H)
     return res
 
 
 # ------------------------------------------------------------------ calibração
-def true_distance(H_known: float, L: float, R: float):
+def true_distance(H_known: float, L: float):
     """
     Calibração do ToF: qual leitura os DOIS sensores deveriam ter, se lessem o mesmo valor
-    (α = 0, objeto centrado), quando a altura é H_known.
-
-    Com h1 = h2 = h:  H = (√3/2)·h − F,  F = R − √(R² − ((L − h)/2)²),  e H cresce com h,
-    então a solução é única. Cada sensor recebe o próprio offset: h − leitura_i.
+    (α = 0), quando a altura é H_known. Com h1 = h2 = h:  p = q = ℓ − h,  EM = (√3/2)(ℓ − h)
+    e  H = (√3/2)·h,  logo  h = 2H/√3. Cada sensor recebe o próprio offset: h − leitura_i.
 
     Retorna (h, "") ou (None, motivo).
     """
     if not (math.isfinite(H_known) and H_known > 0):
         return None, "a altura conhecida precisa ser positiva"
-    lo = max(0.0, L - 2.0 * R) + 1e-6      # corda (L − h) menor que o diâmetro
-    hi = L - 1e-6                          # raios quase se encontrando
-
-    def H_at(h):
-        r = compute(h, h, L, R)
-        return r.H if r.valid else math.nan
-
-    H_lo, H_hi = H_at(lo), H_at(hi)
-    if math.isnan(H_lo) or math.isnan(H_hi):
-        return None, "L e R não permitem essa calibração"
-    if not (H_lo <= H_known <= H_hi):
-        return None, f"para esse L e R, H precisa estar entre {H_lo:.1f} e {H_hi:.1f}"
-    for _ in range(80):                    # bisseção
-        mid = (lo + hi) / 2.0
-        if H_at(mid) < H_known:
-            lo = mid
-        else:
-            hi = mid
-    return (lo + hi) / 2.0, ""
+    h = H_known / SIN60
+    if h >= L:
+        return None, f"para esse ℓ, H precisa ser menor que {SIN60 * L:.1f}"
+    return h, ""

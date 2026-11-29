@@ -5,8 +5,8 @@ test_position.py — confere o cruzamento orientação × α (position.py) contr
 
 Uma esfera fixa na origem do mundo; a placa fica numa pose qualquer com o centro da esfera
 no plano da barra e dos sensores (o que a geometria dos ToF supõe). Os raios dão h1 e h2,
-geometry.compute dá α, e position.py (só com a orientação e α) tem que achar a direção do
-centro da esfera até o ponto medido — que aqui é conhecida.
+geometry.compute dá α (inclinação da reta CD), e position.py (só com a orientação e α) tem
+que achar a direção do centro da esfera perpendicular a CD — que aqui é conhecida.
 """
 
 import math
@@ -18,12 +18,19 @@ import geometry as G
 import position as P
 import sphere_color as C
 import quaternion as Q
-import test_geometry as T
 
 
 def longitude_to_hue(lon_deg):
     """Matiz (0..1) impresso na longitude dada (inversa de sphere_color.hue_to_longitude)."""
     return (lon_deg % 360.0) / 360.0 * C.H_MAX
+
+
+def ray_hit(p0, d, O, R):
+    wx, wy = p0[0] - O[0], p0[1] - O[1]
+    b = wx * d[0] + wy * d[1]
+    c = wx * wx + wy * wy - R * R
+    disc = b * b - c
+    return None if disc < 0 else -b - math.sqrt(disc)
 
 
 def random_quat(rnd):
@@ -35,29 +42,30 @@ def main():
     rnd = random.Random(3)
     names = ["+X", "-X", "+Y", "-Y", "+Z", "-Z"]
     pairs = [(b, t) for b in names for t in names if b[-1] != t[-1]]
-    n = worst = worst_yaw = worst_pose = worst_surf = worst_ray = worst_H = 0
+    n = worst = worst_yaw = worst_surf = worst_ray = worst_H = 0
     while n < 2000:
         L = rnd.uniform(80, 300)
         Rs = rnd.uniform(30, 120)
         O = (L / 2 + rnd.uniform(-0.5, 0.5) * Rs, rnd.uniform(1.0, 3.0) * L)
         if min(math.hypot(O[0], O[1]), math.hypot(L - O[0], O[1])) <= Rs:
             continue
-        tr = T.truth(L, Rs, O)
-        if tr is None:
+        h1 = ray_hit((0.0, 0.0), (0.5, math.sqrt(3) / 2), O, Rs)
+        h2 = ray_hit((L, 0.0), (-0.5, math.sqrt(3) / 2), O, Rs)
+        if h1 is None or h2 is None:
             continue
-        res = G.compute(tr[0], tr[1], L, Rs)
-        if not res.valid or res.warning:
+        res = G.compute(h1, h2, L)
+        if not res.valid:
             continue
         bar_name, tow_name = rnd.choice(pairs)
         bar, tow = P.axis_vector(bar_name), P.axis_vector(tow_name)
         q = random_quat(rnd)
         R = Q.to_matrix(q)
 
-        # verdade: ponto h no mundo, com o centro da esfera na origem
+        # verdade: do centro da esfera (origem) ao ponto médio de CD, que é perpendicular a CD
         origin = -R @ (bar * O[0] + tow * O[1])              # sensor 1 no mundo
-        h_world = origin + R @ (bar * res.h[0] + tow * res.h[1])
-        truth_n = h_world / np.linalg.norm(h_world)
-        assert abs(np.linalg.norm(h_world) - Rs) < 1e-6
+        mid = ((res.c[0] + res.d[0]) / 2, (res.c[1] + res.d[1]) / 2)
+        mid_world = origin + R @ (bar * mid[0] + tow * mid[1])
+        truth_n = mid_world / np.linalg.norm(mid_world)
 
         est = P.world_normal(R, res.alpha_deg, bar, tow)
         worst = max(worst, float(np.linalg.norm(est - truth_n)))
@@ -69,17 +77,13 @@ def main():
         pos2 = P.compute(0.0, Q.multiply(qz, q), res.alpha_deg, bar_name, tow_name)
         worst_yaw = max(worst_yaw, abs(pos.polar_deg - pos2.polar_deg))
 
-        # POSE COMPLETA: com a normal do IMU (sem cor) a placa volta à pose verdadeira, e com
-        # qualquer longitude da cor os pontos focais continuam NA SUPERFÍCIE e os sensores fora
-        k = 1.0 / Rs
-        pts = P.scene_points(res, L, Rs, pos.display_rotation(R), bar, tow, pos.normal, 1.0)
-        worst_pose = max(worst_pose, float(np.linalg.norm(pts["s1"] - origin * k)),
-                         float(np.linalg.norm(pts["s2"] - (origin + R @ bar * L) * k)))
+        # CENA: com qualquer longitude da cor, o ponto do RGB fica na superfície, os sensores
+        # fora, os raios a 60° e a altura igual a H (CD é tratada como plana, então C e D só
+        # ficam aproximadamente na superfície)
         lon = rnd.uniform(0, 360)
         pc = P.with_longitude(pos, lon, "cor")
         pts = P.scene_points(res, L, Rs, pc.display_rotation(R), bar, tow, pc.normal, 1.0)
-        for key in ("h", "c", "d"):
-            worst_surf = max(worst_surf, abs(np.linalg.norm(pts[key]) - 1.0))
+        worst_surf = max(worst_surf, abs(np.linalg.norm(pts["h"]) - 1.0))
         assert np.linalg.norm(pts["s1"]) > 1.0 and np.linalg.norm(pts["s2"]) > 1.0   # fora da esfera
         # a placa olha para o ponto: o raio do sensor 1 sai na direção (60° da barra, para a esfera)
         ray = (pts["c"] - pts["s1"]) / np.linalg.norm(pts["c"] - pts["s1"])
@@ -91,9 +95,8 @@ def main():
         worst_H = max(worst_H, abs(H_world - res.H))
         n += 1
     print(f"{n} poses aleatórias: normal {worst:.2e}, polar com yaw {worst_yaw:.2e}")
-    print(f"pose completa: sensores {worst_pose:.2e}, c/d/h na superfície {worst_surf:.2e}, "
-          f"raios {worst_ray:.2e}, H {worst_H:.2e}")
-    assert max(worst_pose, worst_surf, worst_ray, worst_H) < 1e-9
+    print(f"cena: ponto na superfície {worst_surf:.2e}, raios {worst_ray:.2e}, H {worst_H:.2e}")
+    assert max(worst_surf, worst_ray, worst_H) < 1e-9
     assert worst < 1e-9
     assert worst_yaw < 1e-9
     # casos de referência

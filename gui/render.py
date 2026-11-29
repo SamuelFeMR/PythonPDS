@@ -305,8 +305,6 @@ def scene_commands(w, h, q, az, el, tof=None, position=None):
     if res is not None:
         cmds.append(("text", 10, 10, f"H = {res.H:.1f}", theme.GOOD, "nw", 15, True))
         cmds.append(("text", 10, 34, f"α = {res.alpha_deg:+.1f}°", theme.GOOD, "nw", 15, True))
-        if res.warning:
-            cmds.append(("text", 10, 60, res.warning, theme.WARN, "nw", 9, True))
     else:
         cmds.append(("text", 10, 10, "H, α: " + (info.message or "aguardando leitura dos ToF…"),
                      theme.WARN, "nw", 9, True))

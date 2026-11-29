@@ -178,7 +178,7 @@ def scene_points(res, L: float, R_mm: float, Rd: np.ndarray, bar: np.ndarray, to
     convertidas para a cena por k = radius / R_mm.
 
     Devolve (todos em coordenadas da cena): h (ponto medido, na superfície), c e d (onde
-    os raios tocam a esfera), s1 e s2 (sensores), m (meio da barra), foot (pé da perpendicular
+    os raios tocam a superfície, tratada como plana por CD), s1 e s2 (sensores), m (meio da barra), foot (pé da perpendicular
     de h sobre a barra; foot→h é o H).
     """
     k = radius / R_mm

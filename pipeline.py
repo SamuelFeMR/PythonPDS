@@ -65,10 +65,6 @@ class GeometryState:
     def Y(self):
         return self.result.Y if self.result else float("nan")
 
-    @property
-    def warning(self):
-        return self.result.warning if self.result else ""
-
     def as_row(self):
         return [self.h1, self.h2, self.alpha_deg, self.H, self.Y]
 
@@ -314,7 +310,7 @@ class Pipeline:
                 h1, h2 = float(m1) + cfg.tof_offset1, float(m2) + cfg.tof_offset2
         if not s.tof_ok:
             return GeometryState(t, float(s.dist1), float(s.dist2), False, "ToF inválido (tof_ok = 0)")
-        r = geometry.compute(h1, h2, cfg.L, cfg.R)
+        r = geometry.compute(h1, h2, cfg.L)
         return GeometryState(t, h1, h2, r.valid, r.reason, r)
 
     # ------------------------------------------------- posição na esfera
@@ -366,7 +362,7 @@ class Pipeline:
         h1, h2 = np.mean(cal["buf"], axis=0)
         cfg = self.geometry_cfg
         # os dois sensores devem ler o mesmo valor (α = 0): h verdadeiro a partir de H
-        h, why = geometry.true_distance(cal["H"], cfg.L, cfg.R)
+        h, why = geometry.true_distance(cal["H"], cfg.L)
         if h is None:
             self._tof_cal_text = f"calibração falhou: {why}"
             return
