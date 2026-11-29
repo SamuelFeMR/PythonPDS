@@ -38,13 +38,9 @@ SIN60 = S3 / 2.0
 
 
 # ---------------------------------------------------------------- configuração
-AXES = ("+X", "-X", "+Y", "-Y", "+Z", "-Z")
-
-
-def axes_ok(bar_axis: str, toward_axis: str) -> bool:
-    """Os dois eixos precisam existir e ser de eixos DIFERENTES da placa."""
-    return (bar_axis in AXES and toward_axis in AXES
-            and bar_axis[-1] != toward_axis[-1])
+# Eixos da placa no referencial da placa (já aplicado o IMU_TO_BOARD do pipeline). Fixos do protótipo.
+BAR_AXIS = "-X"       # sentido do sensor 1 (esquerda) para o sensor 2 (direita)
+TOWARD_AXIS = "-Z"    # sentido para onde os sensores apontam (-Z = para baixo, placa deitada)
 
 
 @dataclass
@@ -52,9 +48,6 @@ class GeometryConfig:
     L: float = 150.0      # distância entre os sensores (barra a–b)
     R: float = 90.0       # raio da esfera medida (mm); a do gomos_r9.py tem 9 cm
     saved: bool = False   # False = valores de exemplo (ainda não salvos pelo usuário)
-    # Eixos da PLACA (referencial do IMU), para posicionar a medida no mundo:
-    bar_axis: str = "+X"      # sentido do sensor 1 (esquerda) para o sensor 2 (direita)
-    toward_axis: str = "-Z"   # sentido para onde os sensores apontam (-Z = para baixo, placa deitada)
     # Calibração do ToF: valor somado a CADA leitura (h1 e h2), na mesma unidade delas.
     # Calculados por true_distance() a partir de uma altura H conhecida.
     tof_offset1: float = 0.0
@@ -76,9 +69,6 @@ def load_config() -> GeometryConfig:
         with open(path, encoding="utf-8") as f:
             d = json.load(f)
         cfg = GeometryConfig(L=float(d["L"]), R=float(d["R"]), saved=True)
-        ba, ta = d.get("bar_axis", cfg.bar_axis), d.get("toward_axis", cfg.toward_axis)
-        if axes_ok(ba, ta):
-            cfg.bar_axis, cfg.toward_axis = ba, ta
         old = float(d.get("tof_offset", 0.0))      # arquivo antigo: um offset só para os dois
         o1, o2 = float(d.get("tof_offset1", old)), float(d.get("tof_offset2", old))
         cfg.tof_offset1 = o1 if math.isfinite(o1) else 0.0
@@ -91,8 +81,7 @@ def load_config() -> GeometryConfig:
 def save_config(cfg: GeometryConfig) -> str:
     path = config_path()
     with open(path, "w", encoding="utf-8") as f:
-        json.dump({"L": cfg.L, "R": cfg.R, "bar_axis": cfg.bar_axis,
-                   "toward_axis": cfg.toward_axis, "tof_offset1": cfg.tof_offset1,
+        json.dump({"L": cfg.L, "R": cfg.R, "tof_offset1": cfg.tof_offset1,
                    "tof_offset2": cfg.tof_offset2}, f, indent=2)
     return path
 

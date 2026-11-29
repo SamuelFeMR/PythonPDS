@@ -17,7 +17,6 @@ import numpy as np
 
 import filter_config
 import geometry
-import imu_axes
 import imu_calib
 import position
 import sphere_color
@@ -71,15 +70,15 @@ class GeometryState:
 
 TOF_CAL_N = 50   # amostras (~1 s a 50 Hz) usadas na calibração do ToF
 TOF_AVG_N = 5   # amostras da média móvel dos sensores de distância
-CONS_MIN_RATE = np.radians(8.0)   # só avalia giro × acelerômetro acima de 8 °/s
-CONS_DECAY = 0.995                # janela ≈ 200 amostras
-CONS_MIN_ENERGY = 5e-4            # movimento acumulado mínimo para opinar
+# Montagem do protótipo (fixa): eixos da placa a partir dos eixos do IMU (GY-87 nas costas
+# da placa dos sensores). Vale para acelerômetro, giroscópio e magnetômetro.
+IMU_TO_BOARD = np.diag([-1.0, -1.0, 1.0])     # X e Y invertidos (giro de 180° em torno de Z)
 
 
 class Pipeline:
     def __init__(self):
         self.lock = threading.RLock()
-        self.force_default_frames = False   # fonte Demo: dados já alinhados (ignora imu_axes)
+        self.force_default_frames = False   # fonte Demo: dados já alinhados (ignora IMU_TO_BOARD)
 
         # parâmetros fixos do filtro: filter_config.json
         self.use_mag = True
@@ -88,9 +87,6 @@ class Pipeline:
         self.filter_message = ""
         self.color_cfg = sphere_color.ColorConfig()
         self._fusion = position.LongitudeFusion()   # longitude: orientação + cor
-        self.imu_axes = imu_axes.load()            # troca de eixos / sentido (imu_axes.json)
-        self._cons = np.zeros(3)                   # giro × acelerômetro: Σ d·p, Σ p·p, Σ d·d
-        self._cons_prev = None
         self._q_gyro = None          # comparação: orientação só pela integração do giroscópio
         self._q_ref = None           # comparação: orientação na "posição inicial"
         self.imu_cal, self.imu_cal_message = imu_calib.load()   # mín/máx de acel e mag
@@ -162,47 +158,9 @@ class Pipeline:
         with self.lock:
             return filter_config.save(self.filter_name, self.use_mag, self.filter.values)
 
-    # ----------------------------------------------- eixos e sentido do IMU
-    def set_axes(self, names, invert_rotation: bool, save: bool = True):
-        """Troca de eixos (vale para acel, giro e mag) e inversão do giro. Levanta ValueError se inválida."""
-        ax = imu_axes.ImuAxes(tuple(names), bool(invert_rotation))
-        ax.matrix()   # valida
-        with self.lock:
-            self.imu_axes = ax
-            self.gyro_bias[:] = 0.0          # o bias estava no referencial anterior
-            self._cons[:] = 0.0
-            self._cons_prev = None
-            self.filter.reset()
-            self._q_gyro = None
-            self._prev_t_us = None
-            self._fusion.reset()
-        if save:
-            imu_axes.save(ax)
-            ax.saved = True
-
     def _axes(self):
-        """(matriz, sinal do giro); a fonte Demo já vem alinhada."""
-        if self.force_default_frames:
-            return np.eye(3), 1.0
-        return self.imu_axes.matrix(), self.imu_axes.gyro_sign
-
-    def _track_consistency(self, a, w, dt):
-        """Giro e acelerômetro precisam concordar: da/dt = -ω × a. Acumula a correlação."""
-        prev, self._cons_prev = self._cons_prev, a.copy()
-        if prev is None or dt <= 0 or np.linalg.norm(w) < CONS_MIN_RATE:
-            return
-        pred = -np.cross(w, 0.5 * (a + prev)) * dt
-        d = a - prev
-        self._cons = CONS_DECAY * self._cons + (d @ pred, pred @ pred, d @ d)
-
-    def gyro_consistency(self):
-        """Correlação (-1..1) entre o giro e a variação do acelerômetro: + concordam,
-        - o giro está invertido em relação ao acelerômetro. None = ainda sem movimento suficiente."""
-        with self.lock:
-            c0, c1, c2 = self._cons
-        if c1 < CONS_MIN_ENERGY or c2 <= 0:
-            return None
-        return float(c0 / np.sqrt(c1 * c2))
+        """Matriz IMU -> placa; a fonte Demo já vem alinhada."""
+        return np.eye(3) if self.force_default_frames else IMU_TO_BOARD
 
     # ------------------------------------------------------- calibração
     def start_gyro_calibration(self, n: int = 200):
@@ -265,26 +223,17 @@ class Pipeline:
             self._tof_win.clear()
             self._tof_cal = None
             self._fusion.reset()
-            self._cons[:] = 0.0
-            self._cons_prev = None
 
     # ------------------------------------------------- sensores de distância
-    def set_geometry(self, L: float, R: float, save: bool = True,
-                     bar_axis: Optional[str] = None, toward_axis: Optional[str] = None) -> str:
-        """Define L (distância entre sensores) e R (raio), na unidade das leituras, e
-        (opcional) os eixos da placa. Sem eixos = mantém os atuais."""
+    def set_geometry(self, L: float, R: float, save: bool = True) -> str:
+        """Define L (distância entre sensores) e R (raio), na unidade das leituras."""
         if not (L > 0 and R > 0):
             raise ValueError("L e R precisam ser positivos")
         old = self.geometry_cfg
-        ba = bar_axis or old.bar_axis
-        ta = toward_axis or old.toward_axis
-        if not geometry.axes_ok(ba, ta):
-            raise ValueError("o eixo da barra e o eixo dos sensores precisam ser de eixos diferentes")
         with self.lock:
             # a calibração do ToF foi calculada com o L e o R antigos: mudou, apaga
             same = float(L) == old.L and float(R) == old.R
-            self.geometry_cfg = replace(old, L=float(L), R=float(R), saved=save, bar_axis=ba,
-                                        toward_axis=ta,
+            self.geometry_cfg = replace(old, L=float(L), R=float(R), saved=save,
                                         tof_offset1=old.tof_offset1 if same else 0.0,
                                         tof_offset2=old.tof_offset2 if same else 0.0)
             if not same and (old.tof_offset1 or old.tof_offset2):
@@ -321,7 +270,7 @@ class Pipeline:
         with self.lock:
             cfg, ccfg = self.geometry_cfg, self.color_cfg
         alpha = geom.alpha_deg if geom is not None and geom.valid else None
-        pos = position.compute(pose.t_s, pose.q, alpha, cfg.bar_axis, cfg.toward_axis)
+        pos = position.compute(pose.t_s, pose.q, alpha, geometry.BAR_AXIS, geometry.TOWARD_AXIS)
 
         lon_c = None
         if s is not None and s.color_ok:
@@ -405,9 +354,9 @@ class Pipeline:
             if self.imu_cal["mag"] is not None and np.any(mag_raw) and not self.force_default_frames:
                 mag_raw = self.imu_cal["mag"].apply(mag_raw)
 
-            P, sign = self._axes()
+            P = self._axes()
             accel = P @ acc_raw
-            gyro = sign * (P @ (DEG2RAD * s.gyro))
+            gyro = P @ (DEG2RAD * s.gyro)
 
             if self._calib_target:
                 self._calib_buf.append(gyro.copy())
@@ -425,7 +374,6 @@ class Pipeline:
             self._prev_t_us = s.t_us
 
             w = gyro - self.gyro_bias
-            self._track_consistency(accel, w, dt)
             mag = P @ mag_raw if self.use_mag else np.zeros(3)
 
             q = self.filter.update(FilterInput(accel=accel, gyro=w, mag=mag, dt=dt))
