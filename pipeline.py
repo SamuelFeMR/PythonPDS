@@ -36,6 +36,8 @@ class PoseState:
     tilt_deg: float        # ângulo entre o eixo Z do sensor e a vertical
     accel_norm: float
     gyro_euler_deg: Optional[np.ndarray] = None   # comparação: só giroscópio integrado
+    rel_deg: Optional[np.ndarray] = None          # rotação desde a posição inicial (eixos da placa)
+    gyro_rel_deg: Optional[np.ndarray] = None     # idem, só giroscópio
 
     def as_row(self):
         return [*self.euler_deg, self.tilt_deg, *self.q, self.accel_norm]
@@ -94,6 +96,7 @@ class Pipeline:
         self._cons = np.zeros(3)                   # giro × acelerômetro: Σ d·p, Σ p·p, Σ d·d
         self._cons_prev = None
         self._q_gyro = None          # comparação: orientação só pela integração do giroscópio
+        self._q_ref = None           # comparação: orientação na "posição inicial"
         self.imu_cal, self.imu_cal_message = imu_calib.load()   # mín/máx de acel e mag
         self._cap_sensor = None                    # captura em andamento: "accel" ou "mag"
         self._cap_buf = []
@@ -251,7 +254,8 @@ class Pipeline:
 
     # ---------------------------------------------------------- controle
     def sync_gyro_compare(self):
-        """A integração pura do giroscópio volta a partir da orientação atual do filtro."""
+        """A posição atual vira a "posição inicial" da comparação, e a integração pura do
+        giroscópio recomeça a partir da orientação atual do filtro."""
         with self.lock:
             self._q_gyro = None
 
@@ -435,6 +439,7 @@ class Pipeline:
             # partindo da orientação do filtro no instante da sincronização.
             if self._q_gyro is None:
                 self._q_gyro = q.copy()
+                self._q_ref = q.copy()          # "posição inicial" da comparação
             elif dt > 0:
                 self._q_gyro = Q.normalize(self._q_gyro + 0.5 * Q.multiply(self._q_gyro, [0.0, *w]) * dt)
             tilt = np.degrees(np.arccos(np.clip(Q.to_matrix(q)[2, 2], -1.0, 1.0)))
@@ -445,4 +450,6 @@ class Pipeline:
                 tilt_deg=float(tilt),
                 accel_norm=float(np.linalg.norm(s.accel)),
                 gyro_euler_deg=Q.to_euler_deg(self._q_gyro),
+                rel_deg=Q.relative_rotation_deg(self._q_ref, q),
+                gyro_rel_deg=Q.relative_rotation_deg(self._q_ref, self._q_gyro),
             )

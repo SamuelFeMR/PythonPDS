@@ -30,6 +30,18 @@ def multiply(a, b):
     ])
 
 
+def relative_rotation_deg(q_ref, q):
+    """Rotação de q_ref até q, nos eixos do sensor em q_ref, como vetor (eixo x ângulo) em graus.
+    Um giro puro em torno de um eixo da placa aparece só na componente desse eixo."""
+    r = multiply(conjugate(q_ref), q)
+    if r[0] < 0:
+        r = -r                                   # caminho mais curto
+    s = np.linalg.norm(r[1:])
+    if s < 1e-12:
+        return np.zeros(3)
+    return np.degrees(2.0 * np.arctan2(s, r[0])) * r[1:] / s
+
+
 def conjugate(q):
     return np.array([q[0], -q[1], -q[2], -q[3]])
 

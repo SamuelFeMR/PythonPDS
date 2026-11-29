@@ -84,7 +84,7 @@ class PlotWindow(tk.Toplevel):
         self.pause_btn = ttk.Button(opt, text="⏸ Pausar", command=self.toggle_pause)
         self.pause_btn.pack(fill="x", pady=(8, 0))
         if self.pipeline is not None:
-            ttk.Button(opt, text="↺ Sincronizar \"só giroscópio\"", command=self.pipeline.sync_gyro_compare
+            ttk.Button(opt, text="↺ Posição inicial = agora", command=self.pipeline.sync_gyro_compare
                        ).pack(fill="x", pady=(4, 0))
         ttk.Button(opt, text="Salvar gráfico…", command=self.save_graph).pack(fill="x", pady=(8, 0))
         ttk.Button(opt, text="Salvar dados…", command=self.save_data).pack(fill="x", pady=(4, 0))

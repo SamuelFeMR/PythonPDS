@@ -30,6 +30,12 @@ QUANTITIES = (
     Quantity("roll_giro", "roll (só giroscópio)", "°", "Só giroscópio (comparação)"),
     Quantity("pitch_giro", "pitch (só giroscópio)", "°", "Só giroscópio (comparação)"),
     Quantity("yaw_giro", "yaw (só giroscópio)", "°", "Só giroscópio (comparação)"),
+    Quantity("rx", "giro em X", "°", "Desde a posição inicial (eixos da placa)"),
+    Quantity("ry", "giro em Y", "°", "Desde a posição inicial (eixos da placa)"),
+    Quantity("rz", "giro em Z", "°", "Desde a posição inicial (eixos da placa)"),
+    Quantity("rx_giro", "giro em X (só giroscópio)", "°", "Desde a posição inicial (eixos da placa)"),
+    Quantity("ry_giro", "giro em Y (só giroscópio)", "°", "Desde a posição inicial (eixos da placa)"),
+    Quantity("rz_giro", "giro em Z (só giroscópio)", "°", "Desde a posição inicial (eixos da placa)"),
     Quantity("polar", "ângulo do polo", "°", "Posição na esfera"),
     Quantity("lon", "longitude (fundida)", "°", "Posição na esfera"),
     Quantity("lon_cor", "longitude (só cor)", "°", "Posição na esfera"),
@@ -80,6 +86,9 @@ def row(s, pose, geom, pos) -> np.ndarray:
         if pose.gyro_euler_deg is not None:
             v.update(roll_giro=pose.gyro_euler_deg[0], pitch_giro=pose.gyro_euler_deg[1],
                      yaw_giro=pose.gyro_euler_deg[2])
+        if pose.rel_deg is not None:
+            v.update(zip(("rx", "ry", "rz"), pose.rel_deg))
+            v.update(zip(("rx_giro", "ry_giro", "rz_giro"), pose.gyro_rel_deg))
     if geom is not None and s.tof_ok:
         v.update(h1=geom.h1, h2=geom.h2)
         if geom.valid:
